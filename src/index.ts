@@ -32,7 +32,8 @@ app.use('*', async (c, next) => {
   } else {
     label = domainLabel(gateway ? decodeURIComponent(gateway[1]!) : c.req.header('Host')?.split(':')[0] ?? url.hostname);
   }
-  if (!label || (forwardedHost === undefined && !gateway && (label === 'permahub.click' || label === 'api.permahub.click'))) return next();
+  if (label === 'www.permahub.click') label = 'permahub.click';
+  if (!label || (forwardedHost === undefined && !gateway && label === 'api.permahub.click')) return next();
   const domain = await resolveCloudDomain(c.env, label);
   if (!domain && forwardedHost === undefined && !gateway && !label.endsWith('.permahub.click')) return next();
   if (domain && domain.expires_at !== null && domain.expires_at <= Math.floor(Date.now() / 1000)) {
