@@ -58,9 +58,13 @@ export class ObjectCoordinator extends DurableObject<Env> {
   }
   private putDomain(record: Domain): void {
     const existing = this.domain(record.fqdn);
-    requireValue(!RESERVED_DOMAINS.has(record.fqdn) || existing?.owner === record.owner, 'Reserved system domain', 403);
-    requireValue(!existing || existing.owner === record.owner, 'Domain belongs to another owner', 409);
+    const ownerLocked = ['permahub.click', 'www.permahub.click'].includes(record.fqdn);
+    const ownershipRecord = ownerLocked ? this.domainRecord(record.fqdn) : existing;
+    requireValue(record.fqdn !== 'api.permahub.click', 'Reserved system domain', 403);
+    requireValue(!RESERVED_DOMAINS.has(record.fqdn) || ownerLocked || existing?.owner === record.owner, 'Reserved system domain', 403);
+    requireValue(!ownershipRecord || ownershipRecord.owner === record.owner, 'Domain belongs to another owner', ownerLocked ? 403 : 409);
     const alias = cloudAlias(record.fqdn);
+    requireValue(!RESERVED_DOMAINS.has(alias) || alias === record.fqdn, 'Reserved system domain', 403);
     const aliasOwner = this.ctx.storage.sql.exec<{ name: string }>('SELECT name FROM domain_aliases WHERE alias=?', alias).toArray()[0]?.name;
     if (aliasOwner && aliasOwner !== record.fqdn) {
       requireValue(!this.domainRecord(alias), 'Cloud alias conflicts with a registered direct domain', 409);

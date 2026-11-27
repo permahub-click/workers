@@ -4,6 +4,16 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-03-10",
 	"workers_dev": true,
+	"routes": [
+		{
+			"pattern": "permahub.click/*",
+			"zone_name": "permahub.click"
+		},
+		{
+			"pattern": "*.permahub.click/*",
+			"zone_name": "permahub.click"
+		}
+	],
 	"kv_namespaces": [
 		{
 			"binding": "PERMAHUB_KV",

@@ -114,6 +114,7 @@ describe('Custom FlashNS domains', () => {
       expect((await SELF.fetch('https://api.permahub.click/', { headers: { 'X-Permahub-Host': value } })).status).toBe(400);
     }
     expect(await (await SELF.fetch('https://permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.test' } })).json()).toEqual({ service: 'Permahub', version: 1 });
+    expect(await (await SELF.fetch('https://permahub.click/')).json()).toEqual({ service: 'Permahub', version: 1 });
     expect(await (await SELF.fetch('https://www.permahub.click/')).json()).toEqual({ service: 'Permahub', version: 1 });
     expect((await SELF.fetch('https://edge.example/', { headers: { Host: 'api.permahub.click', 'X-Permahub-Host': 'resolver.test' } })).status).toBe(200);
     expect((await SELF.fetch('https://unregistered.permahub.click/', { headers: { 'X-Permahub-Host': 'resolver.test' } })).status).toBe(404);
@@ -153,14 +154,42 @@ describe('Custom FlashNS domains', () => {
     expect((await signed(other, 'flashns', '/api/v1/flashns', { fqdn: 'expires.bernie', manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(200);
     expect((await env.PERMAHUB_KV.get(`flashns_owner:${owner}`, 'json') as any).domains.map((d: any) => d.fqdn)).not.toContain('expires.bernie');
   });
-  it('rejects reserved and malformed domains without registering them', async () => {
+  it('allows apex and www FlashNS records only for their first owner', async () => {
+    const k = await key(), other = await key('09');
+    const root = await deployment(k, 'root-source', '<h1>Root site</h1>'), www = await deployment(k, 'www-source', '<h1>WWW site</h1>');
+    const sites = [
+      { fqdn: 'permahub.click', ids: root, html: '<h1>Root site</h1>' },
+      { fqdn: 'www.permahub.click', ids: www, html: '<h1>WWW site</h1>' }
+    ];
+    for (const site of sites) {
+      const manifest = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: site.ids.asset, chunked: false } } });
+      gateway(site.ids.manifest, manifest, site.fqdn === 'permahub.click' ? 5 : 4);
+      expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'ephemeral', ttl: 600 })).status).toBe(200);
+      expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'permanent' })).status).toBe(200);
+      const stolen = await signed(other, 'flashns', '/api/v1/flashns', { fqdn: site.fqdn, manifest_tx_id: site.ids.manifest, mode: 'permanent' });
+      expect(stolen.status).toBe(403); expect(await stolen.json()).toEqual({ error: 'Domain belongs to another owner' });
+      gateway(site.ids.asset, site.html);
+      const page = await SELF.fetch(`https://${site.fqdn}/`);
+      expect(page.status).toBe(200); expect(await page.text()).toBe(site.html);
+    }
+    const rootManifest = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: root.asset, chunked: false } } });
+    gateway(root.manifest, rootManifest);
+    const api = await signed(k, 'flashns', '/api/v1/flashns', { fqdn: 'api.permahub.click', manifest_tx_id: root.manifest, mode: 'permanent' });
+    expect(api.status).toBe(403); expect(await api.json()).toEqual({ error: 'Reserved system domain' });
+  });
+  it('rejects other reserved and malformed domains without registering them', async () => {
     const k = await key(), ids = await deployment(k, 'reserved-source');
     const manifest = JSON.stringify({ manifest: 'irys/paths', version: '0.1.0', index: { path: 'index.html' }, paths: { 'index.html': { id: ids.asset, chunked: false } } });
-    for (const fqdn of ['permahub.click', 'api.permahub.click', 'dashboard.permahub.click']) {
+    for (const fqdn of ['dashboard.permahub.click']) {
       gateway(ids.manifest, manifest);
-      expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(403);
+      const response = await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' });
+      expect(response.status).toBe(403); expect(await response.json()).toEqual({ error: 'Reserved system domain' });
     }
-    for (const fqdn of ['a..bernie', '-bad.bernie', 'https://myapp.bernie']) expect((await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' })).status).toBe(400);
+    for (const fqdn of ['a..bernie', '-bad.bernie', 'https://myapp.bernie', 'www.permahub']) {
+      gateway(ids.manifest, manifest);
+      const response = await signed(k, 'flashns', '/api/v1/flashns', { fqdn, manifest_tx_id: ids.manifest, mode: 'permanent' });
+      expect(response.status).toBe(400);
+    }
   });
   it('forwards public DNS JSON, wire GET and wire POST without changing the query', async () => {
     fetchMock.get('https://1.1.1.1').intercept({ path: '/dns-query?name=example.com&type=A', headers: { accept: 'application/dns-json' } }).reply(200, JSON.stringify({ Status: 0, Answer: [{ data: '93.184.215.14' }] }), { headers: { 'Content-Type': 'application/dns-json' } });

@@ -32,10 +32,14 @@ app.use('*', async (c, next) => {
   } else {
     label = domainLabel(gateway ? decodeURIComponent(gateway[1]!) : c.req.header('Host')?.split(':')[0] ?? url.hostname);
   }
-  if (label === 'www.permahub.click') label = 'permahub.click';
+  const rootHost = label === 'permahub.click' || label === 'www.permahub.click';
   if (!label || (forwardedHost === undefined && !gateway && label === 'api.permahub.click')) return next();
-  const domain = await resolveCloudDomain(c.env, label);
-  if (!domain && forwardedHost === undefined && !gateway && !label.endsWith('.permahub.click')) return next();
+  let domain = await resolveCloudDomain(c.env, label);
+  if (!domain && label === 'www.permahub.click') {
+    label = 'permahub.click';
+    domain = await resolveCloudDomain(c.env, label);
+  }
+  if (!domain && forwardedHost === undefined && !gateway && (rootHost || !label.endsWith('.permahub.click'))) return next();
   if (domain && domain.expires_at !== null && domain.expires_at <= Math.floor(Date.now() / 1000)) {
     const headers = { 'Cache-Control': 'no-store' };
     if (c.req.header('Accept')?.includes('text/html')) return c.html('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>410 Gone</title></head><body><main><h1>410 Gone</h1><p>FlashNS Domain Expired</p></main></body></html>', 410, headers);
